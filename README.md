@@ -1,60 +1,88 @@
-# DADL — Bộ điều khiển động cơ BLDC (FOC) trên STM32F103
+# DADL — STM32 BLDC Motor Controller (Field-Oriented Control)
 
-Đồ án môn học: điều khiển động cơ BLDC 3 pha bằng phương pháp **FOC** (Field-Oriented Control),
-chạy trên STM32F103, có giao diện LCD1602 để chỉnh tham số tại chỗ.
+Field-oriented control (FOC) of a 3-phase BLDC motor on an **STM32F103**, with a magnetic
+encoder (AS5600), a 3-phase gate driver (DRV8313) and an on-board LCD interface for tuning
+the controller without a PC.
 
-> Báo cáo đồ án **không** đưa lên repo này (chỉ mã nguồn + thiết kế phần cứng).
+Course project (đồ án môn học) — firmware + PCB design + MATLAB analysis.
+**Author:** Trần Huy Nam ([@tranhuynam131205-oss](https://github.com/tranhuynam131205-oss))
 
-## Phần cứng
+![3D render of the controller board](docs/board_3d.png)
 
-| Khối | Linh kiện | Ghi chú |
+---
+
+## Summary / Tóm tắt
+
+| | |
+|---|---|
+| **Goal** | Closed-loop speed and position control of a BLDC motor with FOC |
+| **MCU** | STM32F103 (Blue Pill) |
+| **Power stage** | DRV8313, 3 half-bridges, complementary PWM |
+| **Feedback** | AS5600 magnetic encoder, 12-bit, I²C |
+| **UI** | LCD1602 over I²C + 4 buttons (menu, set Kp/Ki/Kd, pole pairs, KV, V_bus) |
+| **Result** | Measured step response 3 V → 50 rad/s, steady-state ripple ±0.5 rad/s at 1 ms sampling |
+
+## What it does
+
+- **FOC with SVPWM** — Clarke/Park transforms, two current loops, `Ud/Uq` control.
+- **Two control modes** — `MODE_VELOCITY` and `MODE_POSITION`, selected at runtime.
+- **One reusable PID** used for both the speed loop (°/s) and the position loop (°);
+  includes dead-band and integral clamping (`Mydrivers/Src/PID.c`).
+- **State machine UI** — `OFF → START → WARN → MENU → SETTING → SETTING_EDIT → CONFIG → RUN`,
+  buttons with debouncing, settings edited on the LCD and applied live.
+- **Sensor direction handled in software** — `sensor_dir = ±1.0f` when the encoder is
+  mounted the other way round, instead of rewiring.
+
+## Results (measured, not simulated)
+
+![Step response: 3 V Uq step, measured speed](csv/step_response_rad.png)
+
+Top: measured speed (blue) vs. reference (dashed) for a 3 V `Uq` step; bottom: the applied
+`Uq`. Sampled at `dt = 1 ms`. The speed settles at 50 rad/s with ≈ ±0.5 rad/s ripple — the
+residual oscillation comes from the encoder resolution and the discrete current loop.
+
+More: `csv/plant_G_step.png` (identified plant, open loop), `csv/pid_3V_response.png`
+(closed loop), `csv/motor_data_rad.csv` (raw measurements).
+
+## Hardware
+
+| Block | Part | Notes |
 |---|---|---|
-| MCU | STM32F103xB | CubeMX project `DADL.ioc` |
-| Driver 3 pha | DRV8313 | điều khiển 3 nửa cầu, PWM bổ sung |
-| Cảm biến góc | AS5600 | encoder từ 12-bit, giao tiếp I²C |
-| Hiển thị | LCD1602 + module I²C | menu cài đặt |
-| Thiết kế mạch | KiCad | `Hardware/Hardware_dadl/` (schematic + PCB) |
+| MCU | STM32F103C8 (Blue Pill) | CubeMX project: `DADL.ioc` |
+| Gate driver | DRV8313 | 3 half-bridges, up to 2.5 A |
+| Encoder | AS5600 | 12-bit magnetic, I²C |
+| Display | LCD1602 + PCF8574 I²C backpack | menu + live values |
+| Input | 4 push buttons | `SW1..SW4`, software debounce |
 
-## Chức năng
+PCB designed in KiCad: [`Hardware/Hardware_dadl`](Hardware/Hardware_dadl) — schematic,
+board and project files. Silkscreen top view: `docs/board_top.png`.
 
-- **FOC** với SVPWM: điều khiển theo **vận tốc** hoặc **vị trí** (`MODE_VELOCITY` / `MODE_POSITION` ở `Mydrivers/Inc/FOC.h`).
-- **PID** dùng chung cho cả vòng tốc độ (°/s) và vòng vị trí (°) — `Mydrivers/Src/PID.c`.
-- **Máy trạng thái** giao diện: `OFF → START → WARN → MENU → SETTING → CONFIG → RUN` (`Core/Src/main.c`).
-- **Tham số cấu hình**: số cặp cực, KV, alpha, điện áp bus, `Kp/Ki/Kd` (`Settings_t`).
-- Đổi chiều cảm biến bằng `sensor_dir = ±1.0f` khi lắp cam biến bị ngược.
-
-## Cấu trúc thư mục
+## Firmware architecture
 
 ```
-Core/           # mã sinh bởi CubeMX + main.c (máy trạng thái, cấu hình)
-Mydrivers/      # driver tự viết
-  Inc|Src:
-    FOC.c/h         # FOC + SVPWM, vòng tốc độ/vị trí
-    PID.c/h         # bộ PID (deadband, chống tích phân bão hoà)
-    DRV8313.c/h     # driver 3 pha
-    AS5600.c/h      # đọc góc từ encoder
-    LCD1602_I2C.c/h # hiển thị + menu
-Drivers/        # STM32 HAL + CMSIS (vendor)
-MDK-ARM/        # project Keil MDK (DADL.uvprojx)
-Hardware/       # thiết kế KiCad (schematic, PCB)
-csv/            # script MATLAB (.m) + dữ liệu đo + đồ thị đáp ứng bước
+Core/Src/main.c   state machine, settings, button handling, LCD screens
+Mydrivers/
+  FOC.c/h         transforms, SVPWM duty computation, speed/position loops
+  PID.c/h         generic PID (Kp, Ki, Kd, dead-band, integral clamp)
+  DRV8313.c/h     3-phase driver + PWM
+  AS5600.c/h      angle reading over I²C
+  LCD1602_I2C.c/h display driver + menu helpers
+Drivers/          STM32F1 HAL + CMSIS (vendor)
+MDK-ARM/          Keil MDK project (DADL.uvprojx)
+csv/              MATLAB scripts + measurement data + plots
 ```
 
 ## Build
 
-**Keil MDK (Windows):** mở `MDK-ARM/DADL.uvprojx` → Build.
-**CubeMX:** mở `DADL.ioc` để xem/chỉnh cấu hình ngoại vi.
+- **Keil MDK (Windows):** open `MDK-ARM/DADL.uvprojx` → Build.
+- **STM32CubeMX:** open `DADL.ioc` to inspect or change the peripheral configuration.
 
-## Kết quả mô phỏng / thực nghiệm
+## Repository notes
 
-`csv/` chứa script MATLAB và dữ liệu đo:
+- The written report is **not** included in this repository.
+- Build outputs (`*.axf`, `*.hex`, `*.lnp`, …), KiCad backups and `Drivers/CMSIS/{Lib,DSP,NN}`
+  (unused, ~48 MB) are excluded via `.gitignore`.
 
-- `untitled.m`, `untitled1.m` — nhận dạng hàm truyền động cơ, mô phỏng đáp ứng bước.
-- `motor_data_rad.csv` — dữ liệu đo thực tế.
-- `plant_G_step.png`, `step_response_rad.png`, `pid_3V_response.png` — đồ thị.
+## License
 
-## Ghi chú
-
-- Toàn bộ phần `Drivers/CMSIS/{Lib,DSP,NN}` bị loại khỏi repo vì không dùng tới (không có
-  `#include arm_math` trong code) — giảm ~48 MB.
-- `MDK-ARM/*.axf|.hex|.lnp|.htm` là output biên dịch, không commit.
+MIT — see [LICENSE](LICENSE).
