@@ -29,3 +29,6 @@ Drivers/CMSIS/NN/
 
 # bản sao Core cũ (không được Keil/CubeMX dùng), giữ trên máy nhưng không đưa lên repo
 Core.new/
+
+# file cấu hình Component Viewer của Keil (không được project tham chiếu)
+MDK-ARM/EventRecorderStub.scvd
