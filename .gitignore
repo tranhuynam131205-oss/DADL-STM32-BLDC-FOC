@@ -26,3 +26,6 @@ Drivers/CMSIS/NN/
 # ---- file tạm của editor
 *.autosave
 *~
+
+# bản sao Core cũ (không được Keil/CubeMX dùng), giữ trên máy nhưng không đưa lên repo
+Core.new/
